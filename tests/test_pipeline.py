@@ -69,11 +69,11 @@ class Others(unittest.TestCase):
         self.assertEqual(build.price_near(months, "2023-01-31"), 20)
 
     def test_split_history(self):
-        plain = normalize(load("ma"), [])                              # told there were none
+        missing = normalize(load("ma"), [])         # absent from the price history, plain in the filings
         known = normalize(load("ma"), [("2014-01-22", 10.0), ("2016-05-01", 1.253)])
         later = normalize(load("ma"), [("2014-01-22", 10.0), ("2026-12-01", 2.0)])
         self.assertEqual(known["sh"], normalize(load("ma"))["sh"])      # same as detection
-        self.assertNotEqual(plain["sh"], known["sh"])
+        self.assertEqual(missing["sh"], known["sh"])
         self.assertAlmostEqual(later["latestShares"][0], 2 * known["latestShares"][0])
 
     def test_split_restated_before_it_took_effect(self):
