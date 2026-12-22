@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 from pipeline import build
-from pipeline.normalize import find_splits, merge_predecessor, normalize, rescale, smoothest
+from pipeline.normalize import effective_splits, find_splits, merge_predecessor, normalize, rescale, smoothest
 
 FX = Path(__file__).parent / "fixtures"
 load = lambda t: json.loads(gzip.decompress((FX / f"{t}.json.gz").read_bytes()))
@@ -79,6 +79,17 @@ class Others(unittest.TestCase):
     def test_split_restated_before_it_took_effect(self):
         f = load("ma")          # restated in the 10-K of 2014-02-14; pretend the split came in March
         self.assertEqual(normalize(f, [("2014-03-10", 10.0)])["sh"], normalize(f)["sh"])
+
+    def test_split_stamped_before_an_unadjusted_report(self):
+        # the price history says 1 September; the 10-K of 6 September still used old shares
+        def f(start, end, val, filed, form="10-Q"):
+            return {"start": start, "end": end, "val": val, "filed": filed, "form": form}
+        new = "2022-11-18"
+        w = [f("2019-08-01", "2020-07-31", 97e6, "2022-09-06", "10-K"),
+             f("2021-08-01", "2021-10-31", 97e6, "2021-11-20"), f("2021-08-01", "2021-10-31", 291e6, new)]
+        gaap = {t: {"units": {"shares": w}} for t in ("WeightedAverageNumberOfDilutedSharesOutstanding",
+                                                      "WeightedAverageNumberOfSharesOutstandingBasic")}
+        self.assertEqual(effective_splits(gaap, [("2022-09-01", 3.0)]), [(new, 3)])
 
     def test_annual_report_outranks_a_mislabelled_quarterly(self):
         f = load("ma")

@@ -12,7 +12,7 @@ The awkward parts of XBRL this module deals with:
   * share counts are sometimes filed in thousands or millions -> rescaled against a reference
   * fiscal years drift, change, or run 52/53 weeks -> periods are matched by end date
 """
-from datetime import date
+from datetime import date, timedelta
 from math import log
 
 ANNUAL_FORMS = ("10-K", "10-K/A", "10-KT", "10-K405", "8-K", "20-F")
@@ -60,6 +60,9 @@ CAPEX_PPE = ["PaymentsToAcquirePropertyPlantAndEquipment",
              "PaymentsForConstructionInProcess", "PaymentsToAcquireMachineryAndEquipment",
              "PaymentsToAcquireOtherProductiveAssets", "PaymentsToDevelopRealEstateAssets"]
 CAPEX_ALL = ["PaymentsToAcquireProductiveAssets"]        # already includes software
+CAPEX_LAST = ["SegmentExpenditureAdditionToLongLivedAssets",    # segment note, same total
+              "SegmentReportingInformationExpendituresForAdditionsToLongLivedAssets",
+              "PropertyPlantAndEquipmentAdditions", "PaymentsForProceedsFromProductiveAssets"]
 CAPEX_SOFT = ["PaymentsToAcquireSoftware", "PaymentsToDevelopSoftware",
               "PaymentsForSoftware"]
 STOCKS = {
@@ -152,6 +155,10 @@ def find_splits(gaap):
     (or 1/N the earnings per share). Needs two independent confirmations.
 
     Returns [(date of first filing on the new basis, factor)], oldest first."""
+    return [(w, s) for w, s, n in split_events(gaap) if n >= 2]
+
+
+def split_events(gaap):
     seen = []
     for tags, unit, inverse in ((SHARES, "shares", False), (EPS, "USD/shares", True)):
         for tag in tags:
@@ -179,21 +186,27 @@ def find_splits(gaap):
                 break
         else:
             events.append({"lo": f0, "hi": f1, "s": s, "n": 1})
-    return sorted((e["hi"], e["s"]) for e in events if e["n"] >= 2)
+    return sorted((e["hi"], e["s"], e["n"]) for e in events)
 
 
 def effective_splits(gaap, known):
     """Split history as [(first filing date on the new basis, factor)].
 
-    Reports filed in the weeks between announcing a split and carrying it out are often
-    already restated; the restatements themselves show when that happened."""
-    seen, out = find_splits(gaap), []
+    Monthly price data dates a split to the first of its month, and reports filed between
+    announcing a split and carrying it out may already be restated. So the restatements
+    decide the date, and the price history confirms that there was a split."""
+    seen, out, used = split_events(gaap), [], set()
     for when, x in known:
         k = near_split(x)
         if not k:
             continue
-        early = [w for w, s in seen if s == k and 0 <= (d(when) - d(w)).days <= 60]
-        out.append((min(early, default=when), k))
+        match = [w for w, s, n in seen if s == k and n >= 2 and w not in used
+                 and -60 <= (d(w) - d(when)).days <= 130]
+        used.update(match)
+        out.append((min(match, default=(d(when) + timedelta(31)).isoformat()), k))
+    # Strongly evidenced splits the price history lacks, such as one merged with a spin-off.
+    out += [(w, s) for w, s, n in seen if n >= 4 and w not in used
+            and not any(abs((d(w) - d(o)).days) < 200 for o, _ in out)]
     return sorted(out)
 
 
@@ -339,11 +352,13 @@ def normalize(facts, known_splits=None, max_years=20):
         if cap is not None:
             soft = every(CAPEX_SOFT, e)
             cap = abs(cap) + (max(soft) if soft else 0)
-        elif every(CAPEX_SOFT, e):          # software is all some companies buy
-            cap = max(every(CAPEX_SOFT, e))
         broad = first(CAPEX_ALL, e)
         if broad is not None:
             cap = max(cap or 0, broad)
+        if cap is None:
+            cap = first(CAPEX_LAST, e)
+        if cap is None and every(CAPEX_SOFT, e):    # software is all some companies buy
+            cap = max(every(CAPEX_SOFT, e))
         rows["capex"].append(r1(cap))
 
         for k, tags in FLOWS.items():
