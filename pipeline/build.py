@@ -64,7 +64,7 @@ class Sec:
     """Polite SEC client: identifies itself and stays under the 10 requests/second limit."""
 
     def __init__(self, contact, per_second=6):
-        self.ua = f"value-screener {contact}"
+        self.ua = f"Fundamental Screener {contact}"
         self.refused = False
         self.gap, self.next, self.lock = 1 / per_second, 0.0, threading.Lock()
 
@@ -202,7 +202,8 @@ def main():
     args = ap.parse_args()
     contact = os.environ.get("SEC_CONTACT")
     if not contact:
-        sys.exit("Set SEC_CONTACT to an email address; the SEC asks automated tools to identify themselves.")
+        sys.exit("SEC_CONTACT is not set. Add your email address as a repository secret with that name; "
+                 "the SEC refuses automated tools that do not identify themselves.")
     sec = Sec(contact)
     rows = constituents(sec)
     if args.only:

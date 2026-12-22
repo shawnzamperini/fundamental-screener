@@ -6,9 +6,8 @@ Screens the S&P 500 the way a long-term owner might: cash an owner could take ou
 
 1. Push this folder to the `main` branch of a GitHub repository. GitHub Pages on a free plan needs the repository to be public.
 2. In **Settings > Pages**, set **Source** to **GitHub Actions**.
-3. In **Actions**, open **Build and publish** and choose **Run workflow**. It then runs every weekday evening.
-
-Optional: add a repository variable `SEC_CONTACT` with your email address. The SEC asks automated tools to identify themselves; without it the workflow uses your GitHub no-reply address.
+3. In **Settings > Secrets and variables > Actions**, add a repository secret named `SEC_CONTACT` holding your email address. The SEC refuses automated tools that don't give a contact, and a GitHub no-reply address is not accepted. A secret stays out of the repository and its logs.
+4. In **Actions**, open **Build and publish** and choose **Run workflow**. It then runs every weekday evening.
 
 GitHub pauses scheduled workflows in public repositories after 60 days without a commit. It emails you first, and one click in the Actions tab turns the schedule back on.
 
