@@ -7,8 +7,8 @@ import os
 import re
 import sys
 
-from .build import FACTS_URL, Sec, constituents
-from .normalize import is_annual
+from .build import FACTS_URL, Sec, constituents, prices
+from .normalize import effective_splits, is_annual, normalize, split_events
 
 
 def main(tickers, pattern, years=3):
@@ -22,6 +22,13 @@ def main(tickers, pattern, years=3):
             continue
         facts = json.loads(raw)
         print(f"== {t} {cik} {facts['entityName']}")
+        px = prices([t.replace(".", "-")]).get(t.replace(".", "-"))
+        known = [(w.isoformat(), k) for w, k in px["splits"]] if px else None
+        gaap = facts["facts"].get("us-gaap") or {}
+        print(f"  Splits: price history {known}; filings {split_events(gaap)}; used {effective_splits(gaap, known or [])}")
+        fy = normalize(facts, known)
+        if fy:
+            print("  Shares: " + ", ".join(f"{e[:7]} {v}" for e, v in zip(fy["end"], fy["sh"])))
         for space, tags in facts["facts"].items():
             for tag, body in sorted(tags.items()):
                 if not re.search(pattern, tag):
