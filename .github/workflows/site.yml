@@ -19,7 +19,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 25
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
@@ -38,7 +38,7 @@ jobs:
           # The SEC asks automated tools to give a contact. Set the repository
           # variable SEC_CONTACT to an email address to use your own.
           SEC_CONTACT: ${{ vars.SEC_CONTACT || format('{0}@users.noreply.github.com', github.repository_owner) }}
-        run: python -m pipeline.build
+        run: python -u -m pipeline.build
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:

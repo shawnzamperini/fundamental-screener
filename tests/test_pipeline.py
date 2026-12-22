@@ -1,9 +1,11 @@
 """Offline tests against real SEC filings (trimmed to the tags in use)."""
 import gzip
+import io
 import json
 import sys
 import types
 import unittest
+import urllib.error
 from datetime import date
 from pathlib import Path
 from unittest import mock
@@ -70,6 +72,19 @@ class Others(unittest.TestCase):
         self.assertEqual(build.later_splits([(date(2026, 12, 1), 4.0)], "2026-10-29", []), 4)
         self.assertEqual(build.later_splits([(date(2026, 12, 1), 1.253)], "2026-10-29", []), 1)
         self.assertEqual(build.later_splits([(date(2026, 1, 1), 4.0)], "2026-10-29", []), 1)
+
+
+class Refusal(unittest.TestCase):
+    def test_403_stops_at_once_and_reports_why(self):
+        err = lambda *a, **k: (_ for _ in ()).throw(urllib.error.HTTPError(
+            "u", 403, "Forbidden", {}, io.BytesIO(b"<h1>Undeclared tool</h1><style>x</style>")))
+        sec = build.Sec("t@example.com")
+        with mock.patch("urllib.request.urlopen", side_effect=err) as call:
+            with self.assertRaisesRegex(build.Refused, "^Undeclared tool$"):
+                sec.get("https://data.sec.gov/x")
+            with self.assertRaises(build.Refused):
+                sec.get("https://data.sec.gov/y")
+        self.assertEqual(call.call_count, 1)
 
 
 class WholeBuild(unittest.TestCase):

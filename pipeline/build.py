@@ -11,6 +11,7 @@ import gzip
 import io
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -55,15 +56,22 @@ def kind(row):
     return "reit" if "REIT" in sub else "normal"
 
 
+class Refused(RuntimeError):
+    """The SEC turned us away. Retrying makes it worse, so the build stops."""
+
+
 class Sec:
     """Polite SEC client: identifies itself and stays under the 10 requests/second limit."""
 
     def __init__(self, contact, per_second=6):
         self.ua = f"value-screener {contact}"
+        self.refused = False
         self.gap, self.next, self.lock = 1 / per_second, 0.0, threading.Lock()
 
     def get(self, url, tries=4):
         for n in range(tries):
+            if self.refused:
+                raise Refused("stopped after an earlier refusal")
             with self.lock:
                 wait = self.next - time.monotonic()
                 self.next = max(self.next, time.monotonic()) + self.gap
@@ -79,6 +87,13 @@ class Sec:
             except urllib.error.HTTPError as e:
                 if e.code == 404:
                     return None
+                if e.code == 403:
+                    self.refused = True
+                    body = e.read()
+                    if e.headers.get("Content-Encoding") == "gzip":
+                        body = gzip.decompress(body)
+                    text = re.sub(r"(?s)<(script|style).*?</\1>|<[^>]+>", " ", body.decode("utf-8", "replace"))
+                    raise Refused(" ".join(text.split())[:900]) from None
                 err = e
             except (urllib.error.URLError, TimeoutError, OSError) as e:
                 err = e
@@ -195,6 +210,13 @@ def main():
         rows = [r for r in rows if r["Symbol"] in want]
     print(f"{len(rows)} companies")
 
+    # One request first: if the SEC says no, stop here instead of asking 500 times.
+    try:
+        sec.get(FACTS_URL.format(int(rows[0]["CIK"])))
+    except Refused as e:
+        sys.exit(f"The SEC refused the request. Its answer: {e}\n"
+                 "Check that SEC_CONTACT is a real email address you read.")
+
     def job(row):
         try:
             return fundamentals(sec, row)
@@ -204,6 +226,8 @@ def main():
 
     with ThreadPoolExecutor(4) as pool:
         funds = list(pool.map(job, rows))
+    if sec.refused:
+        sys.exit("The SEC started refusing requests part-way; keeping the previously published site.")
     ok = [(r, f) for r, f in zip(rows, funds) if f]
     print(f"fundamentals for {len(ok)}; missing: {[r['Symbol'] for r, f in zip(rows, funds) if not f]}")
 
