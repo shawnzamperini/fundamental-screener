@@ -117,6 +117,8 @@ def fundamentals(sec, row):
     cik = int(row["CIK"])
     raw = sec.get(FACTS_URL.format(cik))
     fy = normalize(json.loads(raw)) if raw else None
+    if not fy:
+        print(f"  {row['Symbol']} (CIK {cik}): {'too few annual reports' if raw else 'no SEC data at this number'}")
     if cik in PREDECESSORS:
         old = sec.get(FACTS_URL.format(PREDECESSORS[cik]))
         merged, ok = merge_predecessor(fy, normalize(json.loads(old)) if old else None)

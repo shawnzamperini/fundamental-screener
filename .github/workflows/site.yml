@@ -39,6 +39,8 @@ jobs:
           # Kept as a secret so it stays out of this public repository and its logs.
           SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
         run: python -u -m pipeline.build
+      - name: Data check
+        run: node pipeline/audit.mjs --all
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:
