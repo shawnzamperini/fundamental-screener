@@ -348,8 +348,10 @@ def normalize(facts, known_splits=None, max_years=20):
             dep, am = first(["Depreciation"], e), first(["AmortizationOfIntangibleAssets"], e)
             da = None if dep is None and am is None else (dep or 0) + (am or 0)
         cost = first(DA_COST, e)
-        if cost and cost > (da or 0):
+        if cost and cost > 2 * (da or 0):   # clearly a separate, larger pool
             da = (da or 0) + cost
+        elif cost and da:                   # may be the same total, so don't add
+            da = max(da, cost)
         rows["da"].append(r1(da))
 
         imp = every(IMPAIR, e)

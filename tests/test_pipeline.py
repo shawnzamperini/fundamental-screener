@@ -97,6 +97,16 @@ class Others(unittest.TestCase):
             {"start": "2025-01-01", "end": "2025-12-31", "val": 8e9, "form": "10-Q", "filed": "2026-04-30"})
         self.assertEqual(normalize(f)["rev"][-1], 32791)
 
+    def test_depreciation_in_cost_of_sales(self):
+        def da(cost):
+            f = load("ma")
+            f["facts"]["us-gaap"]["CostOfGoodsAndServicesSoldDepreciationAndAmortization"] = {"units": {"USD": [
+                {"start": "2025-01-01", "end": "2025-12-31", "val": cost, "form": "10-K", "filed": "2026-02-11"}]}}
+            return normalize(f)["da"][-1]
+        self.assertEqual(da(5000e6), 6143)      # a separate fleet: 1,143 + 5,000
+        self.assertEqual(da(1300e6), 1300)      # probably the same total
+        self.assertEqual(da(400e6), 1143)       # already inside the main line
+
     def test_proxy_statement_figures_are_ignored(self):
         f = load("ma")
         f["facts"]["us-gaap"]["ProfitLoss"]["units"]["USD"].append(
