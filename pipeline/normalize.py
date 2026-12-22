@@ -53,6 +53,10 @@ IMPAIR = ["AssetImpairmentCharges", "GoodwillAndIntangibleAssetImpairment"]
 IMPAIR_INTANG = ["ImpairmentOfIntangibleAssetsExcludingGoodwill",   # overlapping, so only the largest counts
                  "ImpairmentOfIntangibleAssetsIndefinitelivedExcludingGoodwill",
                  "ImpairmentOfIntangibleAssetsFinitelived"]
+# Depreciation inside cost of sales. Where it exceeds the main line, the main line leaves it out
+# (United Rentals: $2.7B on the rental fleet, $0.4B on everything else).
+DA_COST = ["CostOfGoodsAndServicesSoldDepreciationAndAmortization",
+           "CostOfGoodsSoldDepreciationAndAmortization", "CostOfServicesDepreciation"]
 CAPEX_PPE = ["PaymentsToAcquirePropertyPlantAndEquipment",
              "PaymentsToAcquireOtherPropertyPlantAndEquipment", "PaymentsForCapitalImprovements",
              "PaymentsToAcquireOilAndGasPropertyAndEquipment", "PaymentsToAcquireOilAndGasProperty",
@@ -155,10 +159,11 @@ def find_splits(gaap):
     (or 1/N the earnings per share). Needs two independent confirmations.
 
     Returns [(date of first filing on the new basis, factor)], oldest first."""
-    return [(w, s) for w, s, n in split_events(gaap) if n >= 2]
+    return [(hi, s) for lo, hi, s, n in split_events(gaap) if n >= 2]
 
 
 def split_events(gaap):
+    """[(last filing on the old basis, first on the new, factor, confirmations)]"""
     seen = []
     for tags, unit, inverse in ((SHARES, "shares", False), (EPS, "USD/shares", True)):
         for tag in tags:
@@ -186,27 +191,29 @@ def split_events(gaap):
                 break
         else:
             events.append({"lo": f0, "hi": f1, "s": s, "n": 1})
-    return sorted((e["hi"], e["s"], e["n"]) for e in events)
+    return sorted((e["lo"], e["hi"], e["s"], e["n"]) for e in events)
 
 
 def effective_splits(gaap, known):
     """Split history as [(first filing date on the new basis, factor)].
 
-    Monthly price data dates a split to the first of its month, and reports filed between
-    announcing a split and carrying it out may already be restated. So the restatements
-    decide the date, and the price history confirms that there was a split."""
+    Monthly price data dates a split to the first of its month, so every report filed
+    after that month is on the new basis. Reports filed in the weeks before a split may
+    already be restated too; the restatements themselves show that."""
     seen, out, used = split_events(gaap), [], set()
     for when, x in known:
         k = near_split(x)
         if not k:
             continue
-        match = [w for w, s, n in seen if s == k and n >= 2 and w not in used
-                 and -60 <= (d(w) - d(when)).days <= 130]
+        month_end = (d(when) + timedelta(31)).isoformat()
+        early = (d(when) - timedelta(60)).isoformat()
+        match = [ev for ev in seen if ev[2] == k and ev[3] >= 2 and ev not in used
+                 and ev[0] <= month_end and ev[1] >= early]
         used.update(match)
-        out.append((min(match, default=(d(when) + timedelta(31)).isoformat()), k))
+        out.append((min([month_end] + [ev[1] for ev in match]), k))
     # Strongly evidenced splits the price history lacks, such as one merged with a spin-off.
-    out += [(w, s) for w, s, n in seen if n >= 4 and w not in used
-            and not any(abs((d(w) - d(o)).days) < 200 for o, _ in out)]
+    out += [(ev[1], ev[2]) for ev in seen if ev[3] >= 4 and ev not in used
+            and not any(abs((d(ev[1]) - d(o)).days) < 200 for o, _ in out)]
     return sorted(out)
 
 
@@ -340,6 +347,9 @@ def normalize(facts, known_splits=None, max_years=20):
         if da is None:
             dep, am = first(["Depreciation"], e), first(["AmortizationOfIntangibleAssets"], e)
             da = None if dep is None and am is None else (dep or 0) + (am or 0)
+        cost = first(DA_COST, e)
+        if cost and cost > (da or 0):
+            da = (da or 0) + cost
         rows["da"].append(r1(da))
 
         imp = every(IMPAIR, e)

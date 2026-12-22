@@ -84,12 +84,12 @@ class Others(unittest.TestCase):
         # the price history says 1 September; the 10-K of 6 September still used old shares
         def f(start, end, val, filed, form="10-Q"):
             return {"start": start, "end": end, "val": val, "filed": filed, "form": form}
-        new = "2022-11-18"
+        new = "2023-05-24"
         w = [f("2019-08-01", "2020-07-31", 97e6, "2022-09-06", "10-K"),
              f("2021-08-01", "2021-10-31", 97e6, "2021-11-20"), f("2021-08-01", "2021-10-31", 291e6, new)]
         gaap = {t: {"units": {"shares": w}} for t in ("WeightedAverageNumberOfDilutedSharesOutstanding",
                                                       "WeightedAverageNumberOfSharesOutstandingBasic")}
-        self.assertEqual(effective_splits(gaap, [("2022-09-01", 3.0)]), [(new, 3)])
+        self.assertEqual(effective_splits(gaap, [("2022-09-01", 3.0)]), [("2022-10-02", 3)])
 
     def test_annual_report_outranks_a_mislabelled_quarterly(self):
         f = load("ma")
