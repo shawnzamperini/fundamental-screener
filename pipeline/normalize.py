@@ -6,12 +6,17 @@ offline. Money comes out in USD millions, share counts in millions.
 The awkward parts of XBRL this module deals with:
   * companies change tags over time            -> ordered fallbacks, applied per year
   * the same year is reported in several filings -> the latest filing wins
-  * old filings are not restated for stock splits -> splits are detected from restatements
+  * old filings are not restated for stock splits -> adjusted by the split history, or
+    by splits detected from restatements when no history is given
+  * proxy statements reuse tags like NetIncomeLoss, often in millions -> ignored
+  * share counts are sometimes filed in thousands or millions -> rescaled against a reference
   * fiscal years drift, change, or run 52/53 weeks -> periods are matched by end date
 """
 from datetime import date
+from math import log
 
 ANNUAL_FORMS = ("10-K", "10-K/A", "10-KT", "10-K405", "8-K", "20-F")
+FINANCIAL_FORMS = ("10-K", "10-Q", "8-K", "20-F")   # and their amendments
 SPLITS = (1.5, 2, 3, 4, 5, 6, 7, 8, 10, 12, 15, 20, 25, 30, 40, 50)
 
 # Each line item: a list of tags tried in order for each year.
@@ -33,23 +38,27 @@ FLOWS = {
             "PaymentsOfOrdinaryDividends", "DividendsCommonStockCash", "DividendsCommonStock"],
     "buyback": ["PaymentsForRepurchaseOfCommonStock", "PaymentsForRepurchaseOfEquity"],
 }
-# "Revenues" must come first: Mastercard, for one, also reports contract revenue
-# before customer rebates, which is far larger than its actual net revenue.
+# Order is preference, but the choice is made over the whole history (see smoothest):
+# "Revenues" is sometimes one component (General Mills), and contract revenue is
+# sometimes a gross figure (Mastercard, before customer rebates).
 REVENUE = ["Revenues", "RevenuesNetOfInterestExpense",
            "RevenueFromContractWithCustomerExcludingAssessedTax", "SalesRevenueNet",
            "RevenueFromContractWithCustomerIncludingAssessedTax", "SalesRevenueGoodsNet",
            "SalesRevenueServicesNet", "RegulatedAndUnregulatedOperatingRevenue",
-           "ElectricUtilityRevenue", "RealEstateRevenueNet"]
+           "ElectricUtilityRevenue", "RealEstateRevenueNet",
+           "OperatingLeaseLeaseIncome", "OperatingLeasesIncomeStatementLeaseRevenue"]
 DA = ["DepreciationDepletionAndAmortization", "DepreciationAmortizationAndAccretionNet",
       "DepreciationAndAmortization", "DepreciationAmortizationAndOther"]
 IMPAIR = ["AssetImpairmentCharges", "GoodwillAndIntangibleAssetImpairment"]
-IMPAIR_PARTS = ["GoodwillImpairmentLoss", "ImpairmentOfIntangibleAssetsExcludingGoodwill",
-                "ImpairmentOfIntangibleAssetsIndefinitelivedExcludingGoodwill",
-                "ImpairmentOfIntangibleAssetsFinitelived", "ImpairmentOfLongLivedAssetsHeldForUse"]
+IMPAIR_INTANG = ["ImpairmentOfIntangibleAssetsExcludingGoodwill",   # overlapping, so only the largest counts
+                 "ImpairmentOfIntangibleAssetsIndefinitelivedExcludingGoodwill",
+                 "ImpairmentOfIntangibleAssetsFinitelived"]
 CAPEX_PPE = ["PaymentsToAcquirePropertyPlantAndEquipment",
              "PaymentsToAcquireOtherPropertyPlantAndEquipment", "PaymentsForCapitalImprovements",
              "PaymentsToAcquireOilAndGasPropertyAndEquipment", "PaymentsToAcquireOilAndGasProperty",
-             "PaymentsToExploreAndDevelopOilAndGasProperties"]
+             "PaymentsToExploreAndDevelopOilAndGasProperties",
+             "PaymentsForConstructionInProcess", "PaymentsToAcquireMachineryAndEquipment",
+             "PaymentsToAcquireOtherProductiveAssets", "PaymentsToDevelopRealEstateAssets"]
 CAPEX_ALL = ["PaymentsToAcquireProductiveAssets"]        # already includes software
 CAPEX_SOFT = ["PaymentsToAcquireSoftware", "PaymentsToDevelopSoftware",
               "PaymentsForSoftware"]
@@ -90,7 +99,9 @@ def d(s):
 
 
 def facts_for(gaap, tag, unit):
-    return ((gaap.get(tag) or {}).get("units") or {}).get(unit) or []
+    """Facts from financial reports only: proxy statements also use us-gaap tags, on their own scale."""
+    return [f for f in ((gaap.get(tag) or {}).get("units") or {}).get(unit) or []
+            if f.get("form", "10-K").startswith(FINANCIAL_FORMS)]
 
 
 def is_annual(f):
@@ -194,12 +205,53 @@ def fiscal_ends(gaap):
     return keep[::-1]
 
 
+def smoothest(options):
+    """One value per year from [(value, preference rank), ...], choosing the path with the
+    least year-to-year jumping. Preference only settles near-ties."""
+    best, out, years = None, [None] * len(options), []
+    for i, opts in enumerate(options):
+        if not opts:
+            continue
+        if best is None:
+            best = [(0.02 * rank, [v]) for v, rank in opts]
+        else:
+            best = [min(((c + abs(log(v / path[-1])) + 0.02 * rank, path + [v]) for c, path in best),
+                        key=lambda x: x[0]) for v, rank in opts]
+        years.append(i)
+    if best:
+        for i, v in zip(years, min(best, key=lambda x: x[0])[1]):
+            out[i] = v
+    return out
+
+
+def rescale(v, ref):
+    """Undo a share count filed in thousands or millions, judged against a rough reference."""
+    if v and ref and not 0.01 < v / ref < 100:
+        for k in (1e3, 1e6, 1e-3):
+            if 1 / 3 < v * k / ref < 3:
+                return v * k
+    return v
+
+
+def share_reference(facts):
+    """Median shares outstanding from filing covers, or balance sheets."""
+    dei = facts["facts"].get("dei") or {}
+    for space, tag in ((dei, "EntityCommonStockSharesOutstanding"),
+                       (facts["facts"].get("us-gaap") or {}, "CommonStockSharesOutstanding")):
+        v = sorted(f["val"] for f in facts_for(space, tag, "shares") if f.get("val"))
+        if v:
+            return v[len(v) // 2]
+    return None
+
+
 def r1(x):
     return None if x is None else round(x / 1e6, 1)
 
 
-def normalize(facts, max_years=20):
-    """companyfacts JSON -> {"end": [...], "rev": [...], ...} or None when unusable."""
+def normalize(facts, known_splits=None, max_years=20):
+    """companyfacts JSON -> {"end": [...], "rev": [...], ...} or None when unusable.
+
+    known_splits: [("YYYY-MM-DD", factor)], preferred over detection when given."""
     gaap = (facts.get("facts") or {}).get("us-gaap") or {}
     ends = fiscal_ends(gaap)[-max_years:]
     if len(ends) < 2:
@@ -224,24 +276,36 @@ def normalize(facts, max_years=20):
 
     rows = {k: [] for k in ["ni", "rev", "da", "imp", "capex", "debt", "intang", "sh",
                             *FLOWS, *STOCKS]}
-    splits = find_splits(gaap)
-    share_series = {}
-    for t in SHARES:
-        share_series[t] = {e: (v * split_factor(splits, filed), filed) for e, (v, filed)
-                           in latest_by_end(facts_for(gaap, t, "shares"), True).items()}
+    splits = sorted((w, k) for w, x in known_splits if (k := near_split(x))) \
+        if known_splits is not None else find_splits(gaap)
+    ref = share_reference(facts)
+
+    def shares(space, tag, annual):
+        return {e: (rescale(v, ref) * split_factor(splits, filed), filed) for e, (v, filed)
+                in latest_by_end(facts_for(space, tag, "shares"), annual).items()}
+
+    weighted = [shares(gaap, t, True) for t in SHARES]
+    outstanding = shares(gaap, "CommonStockSharesOutstanding", False)
+    cover = shares(facts["facts"].get("dei") or {}, "EntityCommonStockSharesOutstanding", False)
+    eps = [{e: (v / split_factor(splits, filed), filed) for e, (v, filed)
+            in latest_by_end(facts_for(gaap, t, "USD/shares"), True).items()} for t in EPS]
 
     for e in ends:
         ni = first(["NetIncomeLoss"], e)
         if ni is None:
             total = first(["ProfitLoss"], e)
-            if total is not None:   # strip out the part belonging to minority owners
+            if total is not None:   # leave out the part belonging to minority owners
                 minority = first(["NetIncomeLossAttributableToNoncontrollingInterest"], e) or 0
                 ni = total - minority
+                # Some report minority interests elsewhere and call the total net income.
+                # Their own earnings per share says which figure belongs to shareholders.
+                ps = next((v for x in eps if (v := at(x, e))), None)
+                count = next((v for w in weighted if (v := at(w, e))), None)
+                if ps and count and abs(total - ps * count) < abs(ni - ps * count):
+                    ni = total
             else:
                 ni = first(["NetIncomeLossAvailableToCommonStockholdersBasic"], e)
         rows["ni"].append(r1(ni))
-
-        rows["rev"].append(r1(first(REVENUE, e)))
 
         da = first(DA, e)
         if da is None:
@@ -250,13 +314,17 @@ def normalize(facts, max_years=20):
         rows["da"].append(r1(da))
 
         imp = every(IMPAIR, e)
-        parts = every(IMPAIR_PARTS, e)
-        rows["imp"].append(r1(max(imp + [sum(parts)]) if imp or parts else None))
+        good, other = first(["GoodwillImpairmentLoss"], e), every(IMPAIR_INTANG, e)
+        if good is not None or other:
+            imp.append((good or 0) + max(other, default=0))
+        rows["imp"].append(r1(max(imp) if imp else None))
 
         cap = first(CAPEX_PPE, e)
         if cap is not None:
             soft = every(CAPEX_SOFT, e)
             cap = abs(cap) + (max(soft) if soft else 0)
+        elif every(CAPEX_SOFT, e):          # software is all some companies buy
+            cap = max(every(CAPEX_SOFT, e))
         broad = first(CAPEX_ALL, e)
         if broad is not None:
             cap = max(cap or 0, broad)
@@ -281,12 +349,23 @@ def normalize(facts, max_years=20):
         cands = [x for x in (built, total) if x is not None]
         rows["debt"].append(r1(max(cands) if cands else None))
 
-        sh = None
-        for t in SHARES:
-            sh = at(share_series[t], e)
-            if sh:
-                break
+        sh = next((v for w in weighted if (v := at(w, e))), None) \
+            or at(outstanding, e) or at(cover, e, 75)
+        if not sh and ni:       # last resort: earnings over earnings per share
+            ps = next((v for x in eps if (v := at(x, e))), None)
+            sh = ni / ps if ps and abs(ps) >= 0.2 and ni / ps > 0 else None
         rows["sh"].append(None if not sh else round(sh / 1e6, 3))
+
+    def revenues(end):
+        found = ((at(series(t, True), end), rank) for rank, t in enumerate(REVENUE))
+        return [(v, rank) for v, rank in found if v and v > 0]
+
+    rows["rev"] = [r1(v) for v in smoothest([revenues(e) for e in ends])]
+
+    # No operating income line: profit before tax and interest is the closest equivalent.
+    for i, v in enumerate(rows["opinc"]):
+        if v is None and rows["pretax"][i] is not None:
+            rows["opinc"][i] = round(rows["pretax"][i] + (rows["interest"][i] or 0), 1)
 
     # Derive gross profit where only cost of sales is reported.
     for i, g in enumerate(rows["gross"]):
@@ -300,7 +379,7 @@ def normalize(facts, max_years=20):
 
 def latest_shares(facts, splits):
     """Most recent diluted share count, quarterly or annual: [millions, period end, filed]."""
-    gaap = facts["facts"].get("us-gaap") or {}
+    gaap, ref = facts["facts"].get("us-gaap") or {}, share_reference(facts)
     best = None
     for tag in SHARES:
         for f in facts_for(gaap, tag, "shares"):
@@ -310,9 +389,14 @@ def latest_shares(facts, splits):
             # newest period wins; among equals prefer the shortest, then latest filing
             key = (f["end"], -days, f["filed"])
             if best is None or key > best[0]:
-                best = (key, f["val"] * split_factor(splits, f["filed"]) / 1e6, f["end"], f["filed"])
+                best = (key, rescale(f["val"], ref) * split_factor(splits, f["filed"]) / 1e6, f["end"], f["filed"])
         if best:
             break
+    # Two-class companies often give no combined average: use the filing cover instead.
+    if best is None:
+        for f in facts_for(facts["facts"].get("dei") or {}, "EntityCommonStockSharesOutstanding", "shares"):
+            if f.get("val") and (best is None or f["end"] > best[2]):
+                best = (None, rescale(f["val"], ref) * split_factor(splits, f["filed"]) / 1e6, f["end"], f["filed"])
     return None if not best else [round(best[1], 3), best[2], best[3]]
 
 

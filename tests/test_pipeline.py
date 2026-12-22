@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 from pipeline import build
-from pipeline.normalize import find_splits, merge_predecessor, normalize
+from pipeline.normalize import find_splits, merge_predecessor, normalize, rescale, smoothest
 
 FX = Path(__file__).parent / "fixtures"
 load = lambda t: json.loads(gzip.decompress((FX / f"{t}.json.gz").read_bytes()))
@@ -68,10 +68,31 @@ class Others(unittest.TestCase):
         self.assertEqual(build.price_near(months, "2023-01-01"), 10)
         self.assertEqual(build.price_near(months, "2023-01-31"), 20)
 
-    def test_split_after_last_filing(self):
-        self.assertEqual(build.later_splits([(date(2026, 12, 1), 4.0)], "2026-10-29", []), 4)
-        self.assertEqual(build.later_splits([(date(2026, 12, 1), 1.253)], "2026-10-29", []), 1)
-        self.assertEqual(build.later_splits([(date(2026, 1, 1), 4.0)], "2026-10-29", []), 1)
+    def test_split_history(self):
+        plain = normalize(load("ma"), [])                              # told there were none
+        known = normalize(load("ma"), [("2014-01-22", 10.0), ("2016-05-01", 1.253)])
+        later = normalize(load("ma"), [("2014-01-22", 10.0), ("2026-12-01", 2.0)])
+        self.assertEqual(known["sh"], normalize(load("ma"))["sh"])      # same as detection
+        self.assertNotEqual(plain["sh"], known["sh"])
+        self.assertAlmostEqual(later["latestShares"][0], 2 * known["latestShares"][0])
+
+    def test_proxy_statement_figures_are_ignored(self):
+        f = load("ma")
+        f["facts"]["us-gaap"]["ProfitLoss"]["units"]["USD"].append(
+            {"start": "2025-01-01", "end": "2025-12-31", "val": 14968, "form": "DEF 14A", "filed": "2026-04-30"})
+        self.assertEqual(normalize(f)["ni"][-1], 14968)
+
+    def test_revenue_follows_the_consistent_line(self):
+        # a stray component reported under the preferred tag for two years
+        self.assertEqual(smoothest([[(100, 0)], [(12, 0), (105, 2)], [(13, 0), (110, 2)], [(115, 0)]]),
+                         [100, 105, 110, 115])
+        self.assertEqual(smoothest([[], [(5, 1)], [], [(6, 0), (6, 1)]]), [None, 5, None, 6])
+
+    def test_share_units(self):
+        self.assertEqual(rescale(716.4, 705e6), 716.4e6)
+        self.assertEqual(rescale(192058, 192e6), 192058000)
+        self.assertEqual(rescale(50e6, 60e6), 50e6)
+        self.assertEqual(rescale(1e6, 300e6), 1e6)      # small, but not a unit error
 
 
 class Refusal(unittest.TestCase):

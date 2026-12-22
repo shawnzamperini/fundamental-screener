@@ -39,9 +39,10 @@ export function maintenance(c, method) {
   // Trailing five-year average of a yearly spending figure, taken relative to sales
   // so that a growing company is charged at its present size.
   const averaged = (spend) => spend.map((s, i) => {
-    if (!ok(s)) return null;
     const from = window5(i), ratios = [];
     for (let j = from; j <= i; j++) if (ok(spend[j]) && rev[j] > 0) ratios.push(spend[j] / rev[j]);
+    // A missing year is filled from its neighbours, but only with two of them to go on.
+    if (!ok(s) && ratios.length < 2) return null;
     return rev[i] > 0 && ratios.length ? mean(ratios) * rev[i] : s;
   });
   if (method === "average") return averaged(capex);
@@ -148,8 +149,8 @@ export function analyse(c, options = {}) {
     const cap = ok(px[i]) && sh[i] ? px[i] * sh[i] : null;
     const tangible = ok(eq[i]) ? eq[i] - (col(c, "goodwill")[i] || 0) - (col(c, "intang")[i] || 0) : null;
     return {
-      // Return on equity means little once equity is tiny or negative.
-      roe: avgEq > 0 && eq[i] > 0 ? div(ni[i], avgEq) : null,
+      // Return on equity means nothing once buybacks or losses have shrunk equity to a sliver.
+      roe: avgEq > 0 && eq[i] > 0 && !(eq[i] < 0.05 * col(c, "assets")[i]) ? div(ni[i], avgEq) : null,
       roic: usesOE && capital > 0 && ok(op[i]) ? (op[i] * (1 - rate)) / capital : null,
       rota: tangible > 0 ? div(ni[i], tangible) : null,
       gm: rev[i] > 0 ? div(col(c, "gross")[i], rev[i]) : null,
@@ -178,6 +179,10 @@ export function analyse(c, options = {}) {
   const omSpread = om.length >= 5 && omMean > 0
     ? Math.sqrt(mean(om.map((v) => (v - omMean) ** 2))) / omMean : null;
 
+  // Interest without matching debt means the debt was filed under a tag we don't read.
+  const paid = col(c, "interest")[last];
+  const debtUnknown = usesOE && paid > 5 && paid > 0.2 * (debt[last] || 0);
+
   const g = Math.max(0, Math.min(opt.growthCap, ok(growth) ? growth * 100 : 0));
   const value = usesOE ? presentValue(base, g, opt.discount, opt.terminal) : null;
   const out = {
@@ -189,7 +194,7 @@ export function analyse(c, options = {}) {
     roe: median(y10.map((v) => v.roe)), roic: median(y10.map((v) => v.roic)),
     gm: mean(y10.map((v) => v.gm)), omMean, omSpread,
     profitable: ni10.filter((v) => v > 0).length, counted: ni10.length,
-    debtYears: !usesOE ? null : !(debt[last] > 0) ? 0 : base > 0 ? debt[last] / base : Infinity,
+    debtYears: !usesOE || debtUnknown ? null : !(debt[last] > 0) ? 0 : base > 0 ? debt[last] / base : Infinity,
     shareChange, shareSince: c.fy.end[s0].slice(0, 4),
     dollar: retainedDollar(c),
     sbcShare: base > 0 ? div(col(c, "sbc")[last], base) : null,
@@ -219,8 +224,8 @@ export function tests(r) {
     T("growth", "Owner earnings growing 5% a year or more",
       ok(r.growth) ? r.growth >= 0.05 : r.base !== null && r.base <= 0 ? false : null,
       ok(r.growth) ? `${pct(r.growth)} a year` : "no steady trend"),
-    T("debt", "Debt under 4 years of owner earnings", r.base === null ? null : r.debtYears <= 4,
-      r.debtYears === 0 ? "none reported" : r.debtYears === Infinity ? "nothing to repay it with" : `${r.debtYears?.toFixed(1)} years`),
+    T("debt", "Debt under 4 years of owner earnings", r.base === null || r.debtYears === null ? null : r.debtYears <= 4,
+      r.debtYears === null ? "not clearly reported" : r.debtYears === 0 ? "none reported" : r.debtYears === Infinity ? "nothing to repay it with" : `${r.debtYears?.toFixed(1)} years`),
     T("margins", "Steady operating margin",
       ok(r.omSpread) ? r.omSpread <= 0.25 : ok(r.omMean) && r.omMean <= 0 ? false : null,
       ok(r.omSpread) ? `varies ±${Math.round(r.omSpread * 100)}% around ${pct(r.omMean)}` : ok(r.omMean) ? `averages ${pct(r.omMean)}` : "not reported"),

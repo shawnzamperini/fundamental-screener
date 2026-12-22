@@ -204,6 +204,7 @@ function drawCompany(c, local) {
     <p class="note" style="margin-bottom:6px">The third number is an estimate. Choose how to make it:</p>${methodButtons()}
     <p class="note">${byMethod.map(([m, x]) => `${METHODS[m]}: ${money(x.oe[i])}`).join(". ")}.</p>`
   : `<p class="notice"><b>Owner earnings don't suit this company.</b> For banks, insurers and holding companies, borrowing and lending are the business itself, so capital spending and debt repayment say little. Judge it on return on equity, book value growth and price to book.</p>`}
+  ${r.usesOE && !ok(p.c) ? `<p class="notice"><b>Capital spending is missing.</b> This company files it under a label of its own, so owner earnings can't be worked out with this method. The Depreciation method may still work; check capital spending in the annual report.</p>` : ""}
   ${c.kind === "reit" ? `<p class="notice"><b>Property company.</b> Depreciation often overstates real wear on buildings, and property purchases may not appear as capital spending. Compare owner earnings with the company's own funds-from-operations figure.</p>` : ""}
   <div class="two"><section><h2>Quality: ${r.passed} of ${r.judged} tests passed</h2><ul class="tests">${r.tests.map((x) =>
     `<li><b class="${x.pass === null ? "" : x.pass ? "good" : "bad"}">${x.pass === null ? "Unclear" : x.pass ? "✓ Pass" : "✕ Fail"}</b><span>${x.label}<small>${esc(x.value)}</small></span></li>`).join("")}</ul>

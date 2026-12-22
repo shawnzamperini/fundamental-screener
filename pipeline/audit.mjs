@@ -31,6 +31,7 @@ for (const c of data.companies) {
     if (at("sh", j) && at("sh", j - 1) && (s > 1.8 || s < 0.6)) flag("share-jump", `${F.end[j].slice(0, 4)}:${s.toFixed(2)}`);
   }
   if (c.shares && at("sh") && (c.shares / at("sh") > 1.5 || c.shares / at("sh") < 0.67)) flag("shares-vs-year", `${c.shares}/${at("sh")}`);
+  if (r.usesOE && r.debtYears === null && r.base !== null) flag("debt-unclear");
   if (r.pe && (r.pe < 5 || r.pe > 300)) flag("odd-pe", r.pe.toFixed(1));
   if (r.oeYield > 0.12) flag("high-yield", p(r.oeYield));
   if (flags.length) lines.push(`${c.t.padEnd(6)} ${flags.join(" ")}`);

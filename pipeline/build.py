@@ -21,7 +21,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from .normalize import d, merge_predecessor, near_split, normalize
+from .normalize import d, merge_predecessor, normalize
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "site" / "data" / "data.json"
@@ -32,13 +32,18 @@ FACTS_URL = "https://data.sec.gov/api/xbrl/companyfacts/CIK{:010d}.json"
 # Companies that reorganised under a new SEC number. History is joined only if
 # net income matches in an overlapping year, so a wrong entry here is harmless.
 PREDECESSORS = {
-    1652044: 1288776,   # Alphabet <- Google
-    1744489: 1001039,   # Disney
-    1730168: 1649338,   # Broadcom
-    1739940: 701221,    # Cigna
-    1613103: 64670,     # Medtronic
-    1841666: 6769,      # APA
-    2012383: 1364742,   # BlackRock
+    1652044: [1288776],           # Alphabet <- Google
+    1744489: [1001039],           # Disney
+    1730168: [1649338, 1441634],  # Broadcom <- Broadcom Ltd <- Avago
+    1739940: [701221],            # Cigna
+    1613103: [64670],             # Medtronic
+    1841666: [6769],              # APA
+    2012383: [1364742],           # BlackRock
+    2115436: [34088],             # Exxon Mobil
+    1835632: [1058057],           # Marvell
+    1996862: [1144519],           # Bunge
+    1757898: [1624899],           # STERIS
+    1811074: [97517],             # Texas Pacific Land
 }
 
 # Owner earnings do not describe businesses whose raw material is money.
@@ -113,17 +118,25 @@ def constituents(sec):
     return out
 
 
-def fundamentals(sec, row):
+def fundamentals(sec, row, px):
+    # Yahoo's split list also holds spin-offs as odd ratios (1.253); normalize drops those.
+    splits = [(w.isoformat(), k) for w, k in px["splits"]] if px else None
+
+    def load(cik):
+        raw = sec.get(FACTS_URL.format(cik))
+        return normalize(json.loads(raw), splits) if raw else None
+
     cik = int(row["CIK"])
-    raw = sec.get(FACTS_URL.format(cik))
-    fy = normalize(json.loads(raw)) if raw else None
+    fy = load(cik)
+    for number in PREDECESSORS.get(cik, []):
+        old = load(number)
+        if fy is None:          # the new entity has not filed enough annual reports yet
+            fy, ok = old, old is not None
+        else:
+            fy, ok = merge_predecessor(fy, old)
+        print(f"  {row['Symbol']}: earlier registrant {number} {'joined' if ok else 'NOT joined'}")
     if not fy:
-        print(f"  {row['Symbol']} (CIK {cik}): {'too few annual reports' if raw else 'no SEC data at this number'}")
-    if cik in PREDECESSORS:
-        old = sec.get(FACTS_URL.format(PREDECESSORS[cik]))
-        merged, ok = merge_predecessor(fy, normalize(json.loads(old)) if old else None)
-        print(f"  {row['Symbol']}: earlier registrant {'joined' if ok else 'NOT joined'}")
-        fy = merged or fy
+        print(f"  {row['Symbol']} (CIK {cik}): too few annual reports")
     return fy
 
 
@@ -170,27 +183,16 @@ def price_near(monthly, end):
     return None
 
 
-def later_splits(yahoo, filed, known):
-    """Splits after the last filing: Yahoo prices already reflect them, share counts do not."""
-    k = 1.0
-    for when, s in yahoo:
-        # spin-offs show up as odd ratios (1.253); those do not change the share count
-        if when > d(filed) and near_split(s) and not any(abs((d(w) - when).days) < 120 for w, _ in known):
-            k *= s
-    return k
-
-
 def assemble(row, fy, px, market_cap=None):
     c = {"t": row["Symbol"], "n": row["Security"], "sec": row["GICS Sector"],
          "sub": row["GICS Sub-Industry"], "cik": int(row["CIK"]), "kind": kind(row)}
     fy = dict(fy)
-    shares, splits = fy.pop("latestShares"), fy.pop("splits")
-    k = later_splits(px["splits"], shares[2], splits) if px and shares else 1.0
-    fy["sh"] = [None if v is None else round(v * k, 3) for v in fy["sh"]]
+    shares = fy.pop("latestShares")
+    fy.pop("splits")
     fy["px"] = [price_near(px["m"], e) if px else None for e in fy["end"]]
-    c["shares"] = round(shares[0] * k, 3) if shares else None
+    c["shares"] = shares[0] if shares else None
     c["price"] = round(px["m"][-1][1], 2) if px else None
-    if not c["shares"] and market_cap and c["price"]:
+    if market_cap and c["price"]:
         c["shares"] = round(market_cap / 1e6 / c["price"], 3)
     # Drop columns that are empty for every year, to keep the file small.
     c["fy"] = {key: v for key, v in fy.items() if any(x is not None for x in v)}
@@ -220,9 +222,12 @@ def main():
         sys.exit(f"The SEC refused the request. Its answer: {e}\n"
                  "Check that SEC_CONTACT is a real email address you read.")
 
+    yahoo = lambda t: t.replace(".", "-")
+    px = prices([yahoo(r["Symbol"]) for r in rows] + ["^TNX"])
+
     def job(row):
         try:
-            return fundamentals(sec, row)
+            return fundamentals(sec, row, px.get(yahoo(row["Symbol"])))
         except Exception as e:
             print(f"  {row['Symbol']}: {type(e).__name__}: {e}")
             return None
@@ -234,8 +239,6 @@ def main():
     ok = [(r, f) for r, f in zip(rows, funds) if f]
     print(f"fundamentals for {len(ok)}; missing: {[r['Symbol'] for r, f in zip(rows, funds) if not f]}")
 
-    yahoo = lambda t: t.replace(".", "-")
-    px = prices([yahoo(r["Symbol"]) for r, _ in ok] + ["^TNX"])
     priced = sum(yahoo(r["Symbol"]) in px for r, _ in ok)
     print(f"prices for {priced}")
     if len(ok) < 0.9 * len(rows) or priced < 0.8 * len(ok):
@@ -244,13 +247,16 @@ def main():
     import yfinance as yf
     companies = []
     for row, fy in ok:
-        cap = None
-        if not fy["latestShares"]:
+        cap, quote = None, px.get(yahoo(row["Symbol"]))
+        shares = fy["latestShares"] and fy["latestShares"][0]
+        # No share count, or one that makes an index member worth under $2 billion
+        # (Berkshire counts in A shares, for example): take Yahoo's market value.
+        if quote and (not shares or shares * quote["m"][-1][1] < 2000):
             try:
                 cap = yf.Ticker(yahoo(row["Symbol"])).info.get("marketCap")
             except Exception as e:
                 print(f"  {row['Symbol']}: no share count: {e}")
-        companies.append(assemble(row, fy, px.get(yahoo(row["Symbol"])), cap))
+        companies.append(assemble(row, fy, quote, cap))
     tnx = px.get("^TNX")
     data = {"built": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
             "treasury": round(tnx["m"][-1][1], 2) if tnx else None,
