@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Owner Earnings Screener</title>
+<meta name="claude:search" content="A stock screener for long-term value investors. It ranks companies by owner earnings, returns on capital, debt and discount to estimated value, shows up to 20 years of history per company with charts, and explains each measure. Maroon header, dense table with colour strips of yearly returns.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..125,400..800&display=swap">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header>
+  <div class="wrap bar">
+    <a class="name" href="#screen">Owner Earnings Screener</a>
+    <nav><a href="#screen">Screen</a><a href="#guide">How it works</a></nav>
+  </div>
+</header>
+<main id="main" class="wrap"><p class="note">Loading company filings…</p></main>
+<footer class="wrap">
+  <p id="built"></p>
+  <p>Figures come from companies' SEC filings and can contain tagging errors, so check the 10-K before acting. This is a research tool, not investment advice, and has no connection to Berkshire Hathaway.</p>
+</footer>
+<script type="module" src="app.js"></script>
+</body>
+</html>

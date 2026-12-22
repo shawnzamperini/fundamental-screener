@@ -1,0 +1,111 @@
+"""Offline tests against real SEC filings (trimmed to the tags in use)."""
+import gzip
+import json
+import sys
+import types
+import unittest
+from datetime import date
+from pathlib import Path
+from unittest import mock
+
+from pipeline import build
+from pipeline.normalize import find_splits, merge_predecessor, normalize
+
+FX = Path(__file__).parent / "fixtures"
+load = lambda t: json.loads(gzip.decompress((FX / f"{t}.json.gz").read_bytes()))
+
+
+class Mastercard(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.fy = normalize(load("ma"))
+
+    def year(self, key, y):
+        return self.fy[key][[e[:4] for e in self.fy["end"]].index(str(y))]
+
+    def test_net_revenue_not_gross(self):
+        # contract revenue before rebates was 29,845 in 2021
+        self.assertEqual(self.year("rev", 2021), 18884)
+        self.assertEqual(self.year("rev", 2018), 14950)
+
+    def test_net_income_across_tag_change(self):
+        self.assertEqual(self.year("ni", 2013), 3116)
+        self.assertEqual(self.year("ni", 2023), 11195)
+
+    def test_capex_includes_software(self):
+        self.assertEqual(self.year("capex", 2025), 489 + 726)
+
+    def test_ten_for_one_split(self):
+        self.assertEqual([s for _, s in self.fy["splits"]], [10])
+        self.assertEqual(self.year("sh", 2010), 1310)
+
+    def test_nineteen_years(self):
+        self.assertEqual(self.fy["end"][0], "2007-12-31")
+        self.assertEqual(len(self.fy["end"]), 19)
+
+
+class Others(unittest.TestCase):
+    def test_changed_fiscal_year(self):
+        ends = normalize(load("elf"))["end"]
+        self.assertIn("2018-12-31", ends)
+        self.assertIn("2020-03-31", ends)
+
+    def test_no_false_splits(self):
+        self.assertEqual(find_splits(load("elf")["facts"]["us-gaap"]), [])
+
+    def test_predecessor_must_match(self):
+        ma, elf = normalize(load("ma")), normalize(load("elf"))
+        self.assertFalse(merge_predecessor(ma, elf)[1])
+        young = {k: (v if k in ("latestShares", "splits") else v[-3:]) for k, v in ma.items()}
+        joined, ok = merge_predecessor(young, ma)
+        self.assertTrue(ok)
+        self.assertEqual(joined["sh"], ma["sh"])
+
+    def test_year_end_price_for_52_week_years(self):
+        months = [(date(2022, 12, 1), 10.0), (date(2023, 1, 1), 20.0)]
+        self.assertEqual(build.price_near(months, "2023-01-01"), 10)
+        self.assertEqual(build.price_near(months, "2023-01-31"), 20)
+
+    def test_split_after_last_filing(self):
+        self.assertEqual(build.later_splits([(date(2026, 12, 1), 4.0)], "2026-10-29", []), 4)
+        self.assertEqual(build.later_splits([(date(2026, 12, 1), 1.253)], "2026-10-29", []), 1)
+        self.assertEqual(build.later_splits([(date(2026, 1, 1), 4.0)], "2026-10-29", []), 1)
+
+
+class WholeBuild(unittest.TestCase):
+    def test_end_to_end_without_network(self):
+        try:
+            import pandas as pd
+        except ImportError:
+            self.skipTest("pandas not installed")
+        listing = ("Symbol,Security,GICS Sector,GICS Sub-Industry,Headquarters Location,Date added,CIK,Founded,Exchange\n"
+                   "MA,Mastercard,Financials,Transaction & Payment Processing Services,,,1141391,,NYSE\n"
+                   "MA.B,Mastercard B,Financials,Transaction & Payment Processing Services,,,1141391,,NYSE\n"
+                   "ELF,e.l.f.,Consumer Staples,Personal Care Products,,,1600033,,NYSE\n").encode()
+
+        def get(self, url, tries=4):
+            return listing if url.endswith(".csv") else json.dumps(load("ma" if "1141391" in url else "elf")).encode()
+
+        def download(tickers, **kw):
+            ix = pd.date_range("2006-06-01", "2026-12-01", freq="MS")
+            return pd.concat({t: pd.DataFrame({"Close": 100.0, "Stock Splits": 0.0}, index=ix) for t in tickers}, axis=1)
+
+        out = Path(self.id().replace(".", "_") + ".json")
+        fake = types.SimpleNamespace(download=download)
+        try:
+            with mock.patch.object(build.Sec, "get", get), mock.patch.dict(sys.modules, yfinance=fake), \
+                    mock.patch.dict("os.environ", SEC_CONTACT="t@example.com"), \
+                    mock.patch.object(sys, "argv", ["build", "--out", str(out)]):
+                build.main()
+            data = json.loads(out.read_text())
+        finally:
+            out.unlink(missing_ok=True)
+        self.assertEqual([c["t"] for c in data["companies"]], ["MA", "ELF"])
+        ma = data["companies"][0]
+        self.assertEqual((ma["price"], ma["shares"], ma["kind"]), (100, 876, "normal"))
+        self.assertEqual(ma["fy"]["px"][-1], 100)
+        self.assertEqual(data["treasury"], 100)
+
+
+if __name__ == "__main__":
+    unittest.main()
