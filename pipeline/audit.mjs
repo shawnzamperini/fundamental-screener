@@ -23,7 +23,7 @@ for (const c of data.companies) {
     else { const holes = F.end.filter((_, j) => at(k, j) === null).length; if (holes > 2) flag("holes-" + k, holes); }
   }
   if (!c.shares) flag("no-shares"); if (!c.price) flag("no-price");
-  if (at("rev") > 0 && at("ni") > at("rev")) flag("ni>rev");
+  if (at("rev") > 0 && c.kind !== "financial" && at("ni") > at("rev")) flag("ni>rev");
   if (at("rev") > 0 && c.kind !== "financial" && r.y[i].gm > 1) flag("gm>100%");
   for (let j = Math.max(1, i - 9); j <= i; j++) {
     const a = at("rev", j - 1), b = at("rev", j), s = at("sh", j) / at("sh", j - 1);

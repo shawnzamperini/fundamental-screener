@@ -182,7 +182,7 @@ const CHARTS = (r) => {
   return [
     ["Owner earnings and reported earnings", "When owner earnings run well below reported earnings, the business is swallowing its profits.", "line", money, [["Owner earnings", r.oe], ["Reported earnings", F("ni")]], r.usesOE],
     ["Return on capital and equity", "High and steady beats high once. Equity returns can be inflated by debt and buybacks.", "line", pct, [["Return on capital", y("roic")], ["Return on equity", y("roe")]]],
-    ["Margins", "Steady margins suggest pricing power.", "line", pct, [["Gross", y("gm")], ["Operating", y("om")], ["Net", y("nm")]]],
+    ["Margins", "Steady margins suggest pricing power.", "line", pct, [["Gross", y("gm")], ["Operating", y("om")], ["Net", y("nm")]], r.c.kind !== "financial"],
     ["Where the cash went", "Reinvestment, dividends and buybacks each year.", "stack", money, [["Capital spending", F("capex")], ["Dividends", F("div")], ["Buybacks", F("buyback")]]],
     ["Debt against owner earnings", "How many years of owner earnings would it take to clear the debt?", "line", money, [["Debt", F("debt")], ["Owner earnings", r.oe]], r.usesOE],
     ["Owner earnings per share", "What each share's claim on the business has done.", "stack", usd, [["Per share", y("oePs")]], r.usesOE],

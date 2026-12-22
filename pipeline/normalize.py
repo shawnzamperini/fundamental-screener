@@ -109,8 +109,9 @@ def is_annual(f):
 
 
 def latest_by_end(facts, annual):
-    """{end: (value, filed)}, keeping the most recently filed value for each period end."""
-    out = {}
+    """{end: (value, filed)}, keeping the most recently filed value for each period end.
+    For full years, annual reports outrank quarterly ones, which sometimes mislabel periods."""
+    out, best = {}, {}
     for f in facts:
         if f.get("val") is None:
             continue
@@ -118,8 +119,9 @@ def latest_by_end(facts, annual):
             continue
         if not annual and f.get("start"):
             continue
-        cur = out.get(f["end"])
-        if cur is None or f["filed"] >= cur[1]:
+        key = (annual and not f.get("form", "10-K").startswith("10-Q"), f["filed"])
+        if f["end"] not in best or key >= best[f["end"]]:
+            best[f["end"]] = key
             out[f["end"]] = (f["val"], f["filed"])
     return out
 
@@ -178,6 +180,21 @@ def find_splits(gaap):
         else:
             events.append({"lo": f0, "hi": f1, "s": s, "n": 1})
     return sorted((e["hi"], e["s"]) for e in events if e["n"] >= 2)
+
+
+def effective_splits(gaap, known):
+    """Split history as [(first filing date on the new basis, factor)].
+
+    Reports filed in the weeks between announcing a split and carrying it out are often
+    already restated; the restatements themselves show when that happened."""
+    seen, out = find_splits(gaap), []
+    for when, x in known:
+        k = near_split(x)
+        if not k:
+            continue
+        early = [w for w, s in seen if s == k and 0 <= (d(when) - d(w)).days <= 60]
+        out.append((min(early, default=when), k))
+    return sorted(out)
 
 
 def split_factor(splits, filed):
@@ -276,8 +293,7 @@ def normalize(facts, known_splits=None, max_years=20):
 
     rows = {k: [] for k in ["ni", "rev", "da", "imp", "capex", "debt", "intang", "sh",
                             *FLOWS, *STOCKS]}
-    splits = sorted((w, k) for w, x in known_splits if (k := near_split(x))) \
-        if known_splits is not None else find_splits(gaap)
+    splits = find_splits(gaap) if known_splits is None else effective_splits(gaap, known_splits)
     ref = share_reference(facts)
 
     def shares(space, tag, annual):
@@ -408,7 +424,8 @@ def merge_predecessor(new, old):
     by_end = {e: i for i, e in enumerate(old["end"])}
     checks = [(new["ni"][i], old["ni"][by_end[e]]) for i, e in enumerate(new["end"])
               if e in by_end and new["ni"][i] and old["ni"][by_end[e]]]
-    if not checks or any(abs(a - b) > 0.05 * abs(a) for a, b in checks):
+    # Only the earliest shared year counts: a subsidiary may go on reporting its own results.
+    if not checks or abs(checks[0][0] - checks[0][1]) > 0.05 * abs(checks[0][0]):
         return new, False
     cut = [i for i, e in enumerate(old["end"]) if e < new["end"][0]]
     # Put old share counts on the new basis using an overlapping year.

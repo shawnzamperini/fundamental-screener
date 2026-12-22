@@ -33,10 +33,8 @@ def main(tickers, pattern, years=3):
                             rows.setdefault(f["end"], []).append((f["filed"], f["val"]))
                     if rows:
                         last = sorted(rows)[-years:]
-                        if last[-1] < "2024-06":
-                            continue
                         print(f"  {tag} [{unit}] n={len(rows)} " + " ; ".join(
-                            f"{e}: " + "/".join(dict.fromkeys(f"{v:g}" if abs(v) < 1e5 else f"{v / 1e6:.6g}M" for _, v in sorted(rows[e]))) for e in last))
+                            f"{e}: " + "/".join(dict.fromkeys((f"{v:g}" if abs(v) < 1e5 else f"{v / 1e6:.6g}M") for _, v in sorted(rows[e]))) for e in last))
 
 
 if __name__ == "__main__":

@@ -76,6 +76,16 @@ class Others(unittest.TestCase):
         self.assertNotEqual(plain["sh"], known["sh"])
         self.assertAlmostEqual(later["latestShares"][0], 2 * known["latestShares"][0])
 
+    def test_split_restated_before_it_took_effect(self):
+        f = load("ma")          # restated in the 10-K of 2014-02-14; pretend the split came in March
+        self.assertEqual(normalize(f, [("2014-03-10", 10.0)])["sh"], normalize(f)["sh"])
+
+    def test_annual_report_outranks_a_mislabelled_quarterly(self):
+        f = load("ma")
+        f["facts"]["us-gaap"]["Revenues"]["units"]["USD"].append(
+            {"start": "2025-01-01", "end": "2025-12-31", "val": 8e9, "form": "10-Q", "filed": "2026-04-30"})
+        self.assertEqual(normalize(f)["rev"][-1], 32791)
+
     def test_proxy_statement_figures_are_ignored(self):
         f = load("ma")
         f["facts"]["us-gaap"]["ProfitLoss"]["units"]["USD"].append(

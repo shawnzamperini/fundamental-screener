@@ -249,13 +249,17 @@ def main():
     for row, fy in ok:
         cap, quote = None, px.get(yahoo(row["Symbol"]))
         shares = fy["latestShares"] and fy["latestShares"][0]
-        # No share count, or one that makes an index member worth under $2 billion
-        # (Berkshire counts in A shares, for example): take Yahoo's market value.
-        if quote and (not shares or shares * quote["m"][-1][1] < 2000):
+        yearly = next((v for v in reversed(fy["sh"]) if v), None)
+        # No share count, one that makes an index member worth under $2 billion (Berkshire
+        # counts in A shares), or one far from the last annual figure (often a single share
+        # class): take Yahoo's market value instead.
+        if quote and (not shares or shares * quote["m"][-1][1] < 2000
+                      or (yearly and not 0.75 < shares / yearly < 1.4)):
             try:
                 cap = yf.Ticker(yahoo(row["Symbol"])).info.get("marketCap")
             except Exception as e:
-                print(f"  {row['Symbol']}: no share count: {e}")
+                print(f"  {row['Symbol']}: no market value: {e}")
+            print(f"  {row['Symbol']}: {shares}M shares filed, {yearly}M last year; market value {cap}")
         companies.append(assemble(row, fy, quote, cap))
     tnx = px.get("^TNX")
     data = {"built": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
