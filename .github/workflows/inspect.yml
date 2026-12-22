@@ -1,0 +1,30 @@
+name: Inspect SEC tags
+
+on:
+  workflow_dispatch:
+    inputs:
+      tickers:
+        description: Tickers or CIK numbers, comma-separated
+        required: true
+      pattern:
+        description: Regular expression for tag names
+        required: true
+        default: "Revenue|Sales"
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - env:
+          SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
+          TICKERS: ${{ inputs.tickers }}
+          PATTERN: ${{ inputs.pattern }}
+        run: python -u -m pipeline.inspect_tags "$TICKERS" "$PATTERN"
